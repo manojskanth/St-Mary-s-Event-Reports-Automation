@@ -10,10 +10,10 @@ import os  # Imported for bulletproof path resolution
 
 # --- 1. CORE CONFIGURATION ---
 DEPARTMENTS = [
-    "English & Languages", 
-    "Social Sciences & Humanities", 
-    "Sciences", 
-    "Management", 
+    "English & Languages",
+    "Social Sciences & Humanities",
+    "Sciences",
+    "Management",
     "Commerce",
     "IQAC",
     "Research & Innovation",
@@ -29,11 +29,19 @@ ACADEMIC_YEARS = [
 
 # Universal multi-format extension allowance (PDF, Word, Images)
 ALLOWED_EXTENSIONS = ['pdf', 'docx', 'doc', 'jpg', 'jpeg', 'png']
+IMAGE_EXTENSIONS = {'jpg', 'jpeg', 'png'}
+
+
+def is_image_file(uploaded_file) -> bool:
+    if not uploaded_file or "." not in uploaded_file.name:
+        return False
+    return uploaded_file.name.rsplit(".", 1)[-1].lower() in IMAGE_EXTENSIONS
+
 
 # --- 2. AI ENGINE (Proportionate, Fluff-Free & Bulletless Prose with Error Safety) ---
 def generate_ai_content(section_name, notes, dept_name="", title_text="", style="formal"):
-    model_name = 'gemini-2.5-flash-lite' 
-    
+    model_name = 'gemini-2.5-flash-lite'
+
     if style == "social":
         rules = (
             "Write a detailed narrative event summary post based on the notes. "
@@ -47,23 +55,23 @@ def generate_ai_content(section_name, notes, dept_name="", title_text="", style=
             "Write as plain, direct text blocks. Avoid generic buzzwords like 'to foster', 'to highlight', or 'tailored to'. "
             "Keep the length of the content strictly proportionate to the volume of input facts provided without exaggerating details."
         )
-    else: # IQAC Narrative
+    else:  # IQAC Narrative
         rules = (
             "Formal academic summary. STRICT LIMIT: Max 150 words. No intro fluff or placeholder text. "
             "Keep content strictly proportionate to inputs provided without exaggerating or hallucinating additional events."
         )
 
     prompt = f"Task: Write '{section_name}' for St. Mary's College. Notes: {notes}. Rules: {rules}"
-    
+
     try:
         api_key_clean = st.secrets["GEMINI_KEY"].strip().replace('"', '').replace("'", "")
         genai.configure(api_key=api_key_clean)
         model = genai.GenerativeModel(model_name)
         response = model.generate_content(prompt)
-        
+
         cleaned_text = re.sub(r'[^\x00-\x7F]+', ' ', response.text).replace("**", "").replace("*", "").strip()
         return cleaned_text
-        
+
     except Exception as e:
         if "429" in str(e) or "quota" in str(e).lower():
             st.error("⚠️ The institutional AI processing limit was temporarily reached. Your files are still secure. Please wait 10 seconds and click Generate again.")
@@ -71,6 +79,7 @@ def generate_ai_content(section_name, notes, dept_name="", title_text="", style=
         else:
             st.error(f"AI Generation Interruption: {e}")
             st.stop()
+
 
 # --- 3. UI LAYOUT MATRIX SETUP ---
 st.set_page_config(page_title="St. Mary's Event Report Generator", layout="wide")
@@ -85,7 +94,6 @@ st.markdown("""
 left_pad, center_logo, right_pad = st.columns([1.8, 0.5, 1.8])
 with center_logo:
     try:
-        # Resolve path for logo
         current_dir = os.path.dirname(os.path.abspath(__file__))
         logo_path = os.path.join(current_dir, "logo.png")
         with open(logo_path, "rb") as image_file:
@@ -127,7 +135,7 @@ with st.form("main_form"):
     # --- SECTION 2: SUPPORTING DOCUMENTS STATUS ---
     st.subheader("2. Supporting Documents Status")
     doc_options = ["-- Select Status --", "Attached", "NA"]
-    
+
     d_cols = st.columns(5)
     att_a = d_cols[0].selectbox("Brochure/Circular", doc_options, key="status_brochure")
     att_b = d_cols[1].selectbox("Photos", doc_options, key="status_photos")
@@ -179,87 +187,98 @@ if submit:
             def create_doc(template_path, is_iqac=True):
                 doc = DocxTemplate(template_path)
                 dynamic_dept_header = form_dept if form_dept in ["IQAC", "Research & Innovation"] else f"Department of {form_dept}"
-                
+
                 has_attendance = (att_c == "Attached") and bool(attendance_files)
-                has_certs = (att_d == "Attached") and bool(certificates_file)
-                has_winners = (att_e == "Attached") and bool(winners_file)
+
+                geotag_photo_list = [
+                    InlineImage(doc, io.BytesIO(p.getvalue()), width=Inches(3.2))
+                    for p in (geotag_photos or [])
+                    if is_image_file(p)
+                ]
+                non_geotag_photo_list = [
+                    InlineImage(doc, io.BytesIO(p.getvalue()), width=Inches(3.2))
+                    for p in (non_geotag_photos or [])
+                    if is_image_file(p)
+                ]
+                all_photo_list = geotag_photo_list + non_geotag_photo_list
+
+                certificate_photo_list = [
+                    InlineImage(doc, io.BytesIO(f.getvalue()), width=Inches(4.5))
+                    for f in (certificates_file or [])
+                    if is_image_file(f)
+                ]
+                winners_photo_list = [
+                    InlineImage(doc, io.BytesIO(f.getvalue()), width=Inches(4.5))
+                    for f in (winners_file or [])
+                    if is_image_file(f)
+                ]
+
+                has_certs = bool(certificate_photo_list)
+                has_winners = bool(winners_photo_list)
 
                 ctx = {
                     'event_title': str(event_title).strip(),
                     'event_date': event_date.strftime("%d-%m-%Y"),
                     'academic_year': str(academic_year),
                     'organizer': str(organizer).strip(),
-                    'dept': str(form_dept), 
-                    'dept_header': dynamic_dept_header,  
+                    'dept': str(form_dept),
+                    'dept_header': dynamic_dept_header,
                     'participants': str(participants),
                     'report_body': str(iqac_rep if is_iqac else sm_rep),
                     'objectives': str(obj if is_iqac else ""),
                     'outcomes': str(out if is_iqac else ""),
                     'attach_a': str(att_a), 'attach_b': str(att_b), 'attach_c': str(att_c), 'attach_d': str(att_d), 'attach_e': str(att_e),
-                    'brochure_img': "", 
-                    'attendance_uploaded': has_attendance, 
-                    'certificates_uploaded': has_certs, 
-                    'winners_uploaded': has_winners       
+                    'brochure_img': "",
+                    'attendance_uploaded': has_attendance,
+                    'certificates_uploaded': has_certs,
+                    'winners_uploaded': has_winners,
+                    'geotag_photo_list': geotag_photo_list,
+                    'non_geotag_photo_list': non_geotag_photo_list,
+                    'all_photo_list': all_photo_list,
+                    'certificate_photo_list': certificate_photo_list,
+                    'winners_photo_list': winners_photo_list,
                 }
-                
+
                 for i in range(1, 11):
                     ctx[f'attendance_img_{i}'] = ""
                     ctx[f'certificate_img_{i}'] = ""
                     ctx[f'winners_img_{i}'] = ""
                 for i in range(1, 7):
                     ctx[f'image_{i}'] = ""
-                
-                if brochure_file and brochure_file.name.split(".")[-1].lower() in ['jpg', 'jpeg', 'png']: 
+
+                if brochure_file and is_image_file(brochure_file):
                     ctx['brochure_img'] = InlineImage(doc, io.BytesIO(brochure_file.getvalue()), width=Inches(4.5))
-                
+
                 if has_attendance:
                     att_idx = 1
                     for att_f in attendance_files:
-                        if att_f.name.split(".")[-1].lower() in ['jpg', 'jpeg', 'png'] and att_idx <= 10:
+                        if is_image_file(att_f) and att_idx <= 10:
                             ctx[f'attendance_img_{att_idx}'] = InlineImage(doc, io.BytesIO(att_f.getvalue()), width=Inches(4.5))
                             att_idx += 1
 
-                if has_certs:
-                    cert_idx = 1
-                    for cert_f in certificates_file:
-                        if cert_f.name.split(".")[-1].lower() in ['jpg', 'jpeg', 'png'] and cert_idx <= 10:
-                            ctx[f'certificate_img_{cert_idx}'] = InlineImage(doc, io.BytesIO(cert_f.getvalue()), width=Inches(4.5))
-                            cert_idx += 1
+                for idx, cert_img in enumerate(certificate_photo_list[:10], start=1):
+                    ctx[f'certificate_img_{idx}'] = cert_img
 
-                if has_winners:
-                    win_idx = 1
-                    for win_f in winners_file:
-                        if win_f.name.split(".")[-1].lower() in ['jpg', 'jpeg', 'png'] and win_idx <= 10:
-                            ctx[f'winners_img_{win_idx}'] = InlineImage(doc, io.BytesIO(win_f.getvalue()), width=Inches(4.5))
-                            win_idx += 1
-                
-                combined_photos = []
-                if non_geotag_photos:
-                    combined_photos.extend(non_geotag_photos)
-                if geotag_photos:
-                    combined_photos.extend(geotag_photos)
+                for idx, win_img in enumerate(winners_photo_list[:10], start=1):
+                    ctx[f'winners_img_{idx}'] = win_img
 
-                if combined_photos:
-                    img_idx = 1
-                    for p in combined_photos:
-                        if p.name.split(".")[-1].lower() in ['jpg', 'jpeg', 'png'] and img_idx <= 6:
-                            ctx[f'image_{img_idx}'] = InlineImage(doc, io.BytesIO(p.getvalue()), width=Inches(3.2))
-                            img_idx += 1
-                
+                # Keep numbered slots populated up to 6 for backward compatibility with fixed placeholders
+                for idx, img_obj in enumerate(all_photo_list[:6], start=1):
+                    ctx[f'image_{idx}'] = img_obj
+
                 doc.render(ctx)
                 buf = io.BytesIO()
                 doc.save(buf)
                 buf.seek(0)
                 return buf
 
-            # DYNAMIC RESOLUTION OF CURRENT FOLDER PATHS
             current_dir = os.path.dirname(os.path.abspath(__file__))
             iqac_template_path = os.path.join(current_dir, "Sample_Event_Report_Template.docx")
             sm_template_path = os.path.join(current_dir, "Social_Media_Report_Template.docx")
 
             st.session_state.iqac_file = create_doc(iqac_template_path, is_iqac=True)
             st.session_state.sm_file = create_doc(sm_template_path, is_iqac=False)
-            
+
             st.success("✅ Both institutional documents compiled successfully!")
 
         except Exception as e:
@@ -268,7 +287,7 @@ if submit:
 # --- 6. FILE ASSET DOWNLOAD MATRIX LAYERS ---
 if st.session_state.iqac_file and st.session_state.sm_file:
     dl_col1, dl_col2, dl_col3 = st.columns(3)
-    
+
     dl_col1.download_button(
         label="⬇️ Download IQAC Word Report Doc",
         data=st.session_state.iqac_file,
@@ -283,7 +302,7 @@ if st.session_state.iqac_file and st.session_state.sm_file:
         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         use_container_width=True
     )
-    
+
     if non_geotag_photos:
         zip_buffer = io.BytesIO()
         with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
@@ -293,10 +312,10 @@ if st.session_state.iqac_file and st.session_state.sm_file:
                 archive_name = f"Document_{idx+1}.{file_ext}"
                 zip_file.writestr(archive_name, file_bytes)
                 file_asset.seek(0)
-        
+
         zip_buffer.seek(0)
         clean_folder_title = event_title.replace(" ", "_")
-        
+
         dl_col3.download_button(
             label="📦 Download Non-GeoTag Photos Zip Folder",
             data=zip_buffer,
@@ -305,6 +324,6 @@ if st.session_state.iqac_file and st.session_state.sm_file:
             use_container_width=True
         )
     else:
-        dl_col3.markdown("<button disabled style='width:100%; height:43px; border-radius:4px; background-color:#eaeaea; border:none; color:#aaa; font-weight:bold;'>No Non-Geotag Photos to Archive</button>", unsafe_allow_html=True)
+        dl_col3.markdown("<button disabled style='width:100%; height:43px; border-radius:4px; background-color:#eaeaea; border:none; color:#aaa; font-weight:bold;'>No Non-GeoTag Photos to Archive</button>", unsafe_allow_html=True)
 
 st.markdown("<br><hr/><p style='text-align: center; font-size: 1.05em; font-weight: bold; color: #555;'>Developed by IQAC @ St. Mary's</p>", unsafe_allow_html=True)
