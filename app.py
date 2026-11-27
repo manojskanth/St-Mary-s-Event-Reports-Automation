@@ -188,20 +188,24 @@ if submit:
                 doc = DocxTemplate(template_path)
                 dynamic_dept_header = form_dept if form_dept in ["IQAC", "Research & Innovation"] else f"Department of {form_dept}"
 
-                has_attendance = (att_c == "Attached") and bool(attendance_files)
+                valid_geotag = [p for p in (geotag_photos or []) if is_image_file(p)][:4]
+                valid_non_geotag = [p for p in (non_geotag_photos or []) if is_image_file(p)][:4]
 
                 geotag_photo_list = [
                     InlineImage(doc, io.BytesIO(p.getvalue()), width=Inches(3.2))
-                    for p in (geotag_photos or [])
-                    if is_image_file(p)
+                    for p in valid_geotag
                 ]
                 non_geotag_photo_list = [
                     InlineImage(doc, io.BytesIO(p.getvalue()), width=Inches(3.2))
-                    for p in (non_geotag_photos or [])
-                    if is_image_file(p)
+                    for p in valid_non_geotag
                 ]
                 all_photo_list = geotag_photo_list + non_geotag_photo_list
 
+                attendance_photo_list = [
+                    InlineImage(doc, io.BytesIO(f.getvalue()), width=Inches(4.5))
+                    for f in (attendance_files or [])
+                    if is_image_file(f)
+                ]
                 certificate_photo_list = [
                     InlineImage(doc, io.BytesIO(f.getvalue()), width=Inches(4.5))
                     for f in (certificates_file or [])
@@ -213,6 +217,7 @@ if submit:
                     if is_image_file(f)
                 ]
 
+                has_attendance = bool(attendance_photo_list)
                 has_certs = bool(certificate_photo_list)
                 has_winners = bool(winners_photo_list)
 
@@ -235,6 +240,7 @@ if submit:
                     'geotag_photo_list': geotag_photo_list,
                     'non_geotag_photo_list': non_geotag_photo_list,
                     'all_photo_list': all_photo_list,
+                    'attendance_photo_list': attendance_photo_list,
                     'certificate_photo_list': certificate_photo_list,
                     'winners_photo_list': winners_photo_list,
                 }
@@ -249,12 +255,8 @@ if submit:
                 if brochure_file and is_image_file(brochure_file):
                     ctx['brochure_img'] = InlineImage(doc, io.BytesIO(brochure_file.getvalue()), width=Inches(4.5))
 
-                if has_attendance:
-                    att_idx = 1
-                    for att_f in attendance_files:
-                        if is_image_file(att_f) and att_idx <= 10:
-                            ctx[f'attendance_img_{att_idx}'] = InlineImage(doc, io.BytesIO(att_f.getvalue()), width=Inches(4.5))
-                            att_idx += 1
+                for idx, att_img in enumerate(attendance_photo_list[:10], start=1):
+                    ctx[f'attendance_img_{idx}'] = att_img
 
                 for idx, cert_img in enumerate(certificate_photo_list[:10], start=1):
                     ctx[f'certificate_img_{idx}'] = cert_img
