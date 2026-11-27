@@ -2,11 +2,12 @@ import streamlit as st
 from docxtpl import DocxTemplate, InlineImage
 from docx.shared import Inches
 import google.generativeai as genai
+import fitz  # PyMuPDF for converting PDF pages to images
 import datetime
 import io
 import re
 import zipfile
-import os  # Imported for bulletproof path resolution
+import os
 
 # --- 1. CORE CONFIGURATION ---
 DEPARTMENTS = [
@@ -27,18 +28,43 @@ ACADEMIC_YEARS = [
     "2024-25", "2025-26", "2026-27", "2027-28", "2028-29", "2029-30"
 ]
 
-# Universal multi-format extension allowance (PDF, Word, Images)
-ALLOWED_EXTENSIONS = ['pdf', 'docx', 'doc', 'jpg', 'jpeg', 'png']
+ALLOWED_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png']
 IMAGE_EXTENSIONS = {'jpg', 'jpeg', 'png'}
 
 
-def is_image_file(uploaded_file) -> bool:
-    if not uploaded_file or "." not in uploaded_file.name:
-        return False
-    return uploaded_file.name.rsplit(".", 1)[-1].lower() in IMAGE_EXTENSIONS
+def extract_images_from_files(doc, uploaded_files, width_inches=4.5, max_items=None):
+    """Converts uploaded images and PDF pages into a list of docxtpl InlineImage objects."""
+    if not uploaded_files:
+        return []
+    if not isinstance(uploaded_files, list):
+        uploaded_files = [uploaded_files]
+
+    inline_images = []
+    for f in uploaded_files:
+        if not f or "." not in f.name:
+            continue
+        ext = f.name.rsplit(".", 1)[-1].lower()
+        file_bytes = f.getvalue()
+
+        if ext in IMAGE_EXTENSIONS:
+            inline_images.append(InlineImage(doc, io.BytesIO(file_bytes), width=Inches(width_inches)))
+        elif ext == "pdf":
+            pdf_doc = fitz.open(stream=file_bytes, filetype="pdf")
+            for page in pdf_doc:
+                pix = page.get_pixmap(dpi=150)
+                img_bytes = pix.tobytes("png")
+                inline_images.append(InlineImage(doc, io.BytesIO(img_bytes), width=Inches(width_inches)))
+                if max_items and len(inline_images) >= max_items:
+                    break
+            pdf_doc.close()
+
+        if max_items and len(inline_images) >= max_items:
+            break
+
+    return inline_images[:max_items] if max_items else inline_images
 
 
-# --- 2. AI ENGINE (Proportionate, Fluff-Free & Bulletless Prose with Error Safety) ---
+# --- 2. AI ENGINE ---
 def generate_ai_content(section_name, notes, dept_name="", title_text="", style="formal"):
     model_name = 'gemini-2.5-flash-lite'
 
@@ -55,7 +81,7 @@ def generate_ai_content(section_name, notes, dept_name="", title_text="", style=
             "Write as plain, direct text blocks. Avoid generic buzzwords like 'to foster', 'to highlight', or 'tailored to'. "
             "Keep the length of the content strictly proportionate to the volume of input facts provided without exaggerating details."
         )
-    else:  # IQAC Narrative
+    else:
         rules = (
             "Formal academic summary. STRICT LIMIT: Max 150 words. No intro fluff or placeholder text. "
             "Keep content strictly proportionate to inputs provided without exaggerating or hallucinating additional events."
@@ -188,34 +214,14 @@ if submit:
                 doc = DocxTemplate(template_path)
                 dynamic_dept_header = form_dept if form_dept in ["IQAC", "Research & Innovation"] else f"Department of {form_dept}"
 
-                valid_geotag = [p for p in (geotag_photos or []) if is_image_file(p)][:4]
-                valid_non_geotag = [p for p in (non_geotag_photos or []) if is_image_file(p)][:4]
-
-                geotag_photo_list = [
-                    InlineImage(doc, io.BytesIO(p.getvalue()), width=Inches(3.2))
-                    for p in valid_geotag
-                ]
-                non_geotag_photo_list = [
-                    InlineImage(doc, io.BytesIO(p.getvalue()), width=Inches(3.2))
-                    for p in valid_non_geotag
-                ]
+                brochure_imgs = extract_images_from_files(doc, brochure_file, width_inches=4.5, max_items=1)
+                geotag_photo_list = extract_images_from_files(doc, geotag_photos, width_inches=3.2, max_items=4)
+                non_geotag_photo_list = extract_images_from_files(doc, non_geotag_photos, width_inches=3.2, max_items=4)
                 all_photo_list = geotag_photo_list + non_geotag_photo_list
 
-                attendance_photo_list = [
-                    InlineImage(doc, io.BytesIO(f.getvalue()), width=Inches(4.5))
-                    for f in (attendance_files or [])
-                    if is_image_file(f)
-                ]
-                certificate_photo_list = [
-                    InlineImage(doc, io.BytesIO(f.getvalue()), width=Inches(4.5))
-                    for f in (certificates_file or [])
-                    if is_image_file(f)
-                ]
-                winners_photo_list = [
-                    InlineImage(doc, io.BytesIO(f.getvalue()), width=Inches(4.5))
-                    for f in (winners_file or [])
-                    if is_image_file(f)
-                ]
+                attendance_photo_list = extract_images_from_files(doc, attendance_files, width_inches=4.5)
+                certificate_photo_list = extract_images_from_files(doc, certificates_file, width_inches=4.5)
+                winners_photo_list = extract_images_from_files(doc, winners_file, width_inches=4.5)
 
                 has_attendance = bool(attendance_photo_list)
                 has_certs = bool(certificate_photo_list)
@@ -233,7 +239,7 @@ if submit:
                     'objectives': str(obj if is_iqac else ""),
                     'outcomes': str(out if is_iqac else ""),
                     'attach_a': str(att_a), 'attach_b': str(att_b), 'attach_c': str(att_c), 'attach_d': str(att_d), 'attach_e': str(att_e),
-                    'brochure_img': "",
+                    'brochure_img': brochure_imgs[0] if brochure_imgs else "",
                     'attendance_uploaded': has_attendance,
                     'certificates_uploaded': has_certs,
                     'winners_uploaded': has_winners,
@@ -252,9 +258,6 @@ if submit:
                 for i in range(1, 7):
                     ctx[f'image_{i}'] = ""
 
-                if brochure_file and is_image_file(brochure_file):
-                    ctx['brochure_img'] = InlineImage(doc, io.BytesIO(brochure_file.getvalue()), width=Inches(4.5))
-
                 for idx, att_img in enumerate(attendance_photo_list[:10], start=1):
                     ctx[f'attendance_img_{idx}'] = att_img
 
@@ -264,7 +267,6 @@ if submit:
                 for idx, win_img in enumerate(winners_photo_list[:10], start=1):
                     ctx[f'winners_img_{idx}'] = win_img
 
-                # Keep numbered slots populated up to 6 for backward compatibility with fixed placeholders
                 for idx, img_obj in enumerate(all_photo_list[:6], start=1):
                     ctx[f'image_{idx}'] = img_obj
 
